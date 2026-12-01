@@ -1440,6 +1440,18 @@ function stepGame(s, dtMs){
   return ev;
 }
 
+/* ---- SHARE YOUR RESULT (the fb-share-result layer) --------------------------
+   What a player may tell a friend about TODAY's run: how many words, the points, and
+   how many guesses each took — colours and counts, NEVER a letter. Everyone plays the
+   same ten words today, so a word on the card would spoil it for the friend.
+   shareSecrets() is what must never appear; verify-share-result.js holds the card to it. */
+function shareResult(s){
+  const sq=[]; for (let k=0;k<ROUNDS;k++){ const r=s.results[k]; sq.push(!r ? '\u2B1C' : r.solved ? '\u{1F7E8}' : '\u{1F7E5}'); }
+  const tries=s.results.map(r=>r.solved ? String(r.guesses) : 'x').join(' ');
+  return { lines:[ s.found+' of '+ROUNDS+' words · '+String(s.score).replace(/\B(?=(\d{3})+(?!\d))/g, ',')+' points', sq.join(''), 'guesses: '+(tries||'-') ] };
+}
+const shareSecrets = s => s.answers.slice();
+
 /* ---- headless export for the gates (skip DOM under Node) ------------------
    The dictionary is a served file next to index.html (FB_WORDS overrides). With no
    dictionary the engine never readies and the no-input sim FAILS — loudly. */
@@ -1454,7 +1466,7 @@ if(HEADLESS){
     if (wordsFile) loadWords(fs.readFileSync(wordsFile,'utf8'));
   } catch (e) {}
   module.exports = { CFG, RUN, LEN, TRIES, ROUNDS, WORD_MS, CLEAR_MS, GREY, BLUE, AMBER, ANSWERS, DICT, wordsFile,
-    newRun, stepGame, loadWords, marks, scoreFor, band, judge, submitWord, submit, type, back, next, isWord, answerOf };
+    newRun, stepGame, loadWords, marks, scoreFor, band, judge, submitWord, submit, type, back, next, isWord, answerOf, shareResult, shareSecrets };
 }
 
 /* ======================= DOM / RENDER / INPUT (browser) =================== */
@@ -1639,7 +1651,7 @@ if(!HEADLESS){
   function startRun(){ s=freshRun(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
   function idleForPaid(){ s=freshRun(); active=false; }
   function resumeFree(){ s=freshRun(); active=true; prevPhase='play'; overO.classList.remove('show'); }
-  window.BOTWORDEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s };
+  window.BOTWORDEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s, shareResult, shareSecrets };
   function endRun(){ active=false; syncHUD();
     /* tries = guesses on the words FOUND: the scanner checks score == 100*(7*words - tries) */
     const res={ score:s.score|0, words:s.found|0, tries:s.triesFound|0, timeMs:Math.round(s.timeMs), won:s.won };
@@ -2867,6 +2879,391 @@ if(!HEADLESS){
                more: (more && !more.hidden && more.parentNode === card) ? { href: more.href, name: next.n, last: card.lastChild === more } : null };
     };
   }catch(e){ /* an ending screen must never break a game */ }
+})();
+</script>
+<script id="fb-upsell" data-fb-wallets="352" data-fb-batch="13" data-fb-tx="23tEeH62xaV21v5kjdcPWaoUcHwg7g9VEpRriNGNi2Bnv9idSrJ1GhoZx8WxSxtZAYaYSceM97Ufz2quxFYCDVAe" data-fb-paid="25">
+/* ==========================================================================
+   FinnBots QUALIFIED UPSELL LAYER — the paid board, offered to a grown-up
+   with a wallet, at the moment a run ends. Nobody else ever sees it.
+   Founder 2026-11-24: "are you considering the inteligence of upselling do you
+   have a plan for building this" -> "Yes, do both" (register DR-O2; brief:
+   factory/growth/briefs/play-to-spend.md; plan: factory/growth/SALES.md).
+
+   SOURCE OF TRUTH. Injected by apply-upsell.js as
+   <script id="fb-upsell" data-fb-wallets data-fb-batch data-fb-tx data-fb-paid>
+   straight after the outro layer. Never hand-edit a game's copy.
+
+   THE CRAFT, NEVER THE PRESSURE (the children rule, MONETISATION-BRIEF.md):
+     QUALIFY  decided ON THE DEVICE, nothing sent. The offer exists only for a
+              probable adult with a wallet:
+                - a Phantom wallet is present in this browser, OR
+                - this device arrived from a holder link (?from=holders or
+                  holders-<id>: the payout notice, the holders' page), OR
+                - this device has opened the paid panel before (#paidOverlay,
+                  which only opens PAST the game's kid-safety confirm).
+              Everyone else, every child, sees the free game exactly as today.
+     ASK      only AFTER a run ends, on today's DAILY run (the same puzzle the
+              paid entry plays), never during play, never on a practice run,
+              never inside a paid entry's own run. One factual line, the TRUE
+              place against today's rows on the game's own PUBLIC paid board
+              (the outro layer's board, read the same way: cloud first, the
+              game's own copy if that fails), and ONE button that opens the
+              EXISTING paid panel (the game's own "Paid" pill -> its kid-safety
+              confirm). This layer never touches a wallet or a payment.
+     CERTAIN  proof beside the ask: the live board, how many wallets the last
+              closed payout batch paid (with one of its transfers on Solscan),
+              and three plain answers.
+   NEVER: a timer, a countdown, "only today", scarcity, anything random,
+   anything that changes during the card, anything sent off the device.
+   The gate (verify-upsell.js) fails a build that does any of these.
+   ========================================================================== */
+(function(){
+  try{
+    var $ = function(id){ return document.getElementById(id); };
+    var overlay = $('overOverlay'), card = $('overCard'), scoreEl = $('oScore'), pill = $('modePaid');
+    /* HARD dependencies (check-layers.js reads this guard). */
+    if(!overlay || !card || !scoreEl || !pill) return;
+
+    var ME = $('fb-upsell');
+    var attr = function(k){ return (ME && ME.getAttribute(k)) || ''; };
+    var WALLETS = attr('data-fb-wallets'), BATCH = attr('data-fb-batch'), TX = attr('data-fb-tx'), FEE = attr('data-fb-paid') || '25';
+    var KEY = 'fb-upsell-q';
+
+    /* ---- qualify: on this device only ---------------------------------- */
+    function remember(v){ try{ localStorage.setItem(KEY, v); }catch(e){} }
+    function remembered(){ try{ return localStorage.getItem(KEY) || ''; }catch(e){ return ''; } }
+    /* read the arrival tag NOW: the analytics layer (after this one) removes it from the address bar */
+    try{
+      var from = (new URLSearchParams(location.search)).get('from') || '';
+      if(/^holders(-[a-z0-9]{2,10})?$/.test(from)) remember('holders');
+    }catch(e){}
+    function phantom(){
+      try{ return !!((window.phantom && window.phantom.solana && window.phantom.solana.isPhantom) || (window.solana && window.solana.isPhantom)); }catch(e){ return false; }
+    }
+    function why(){
+      if(phantom()) return 'wallet';
+      var r = remembered();
+      return (r === 'holders' || r === 'paid') ? r : '';
+    }
+    /* the paid panel opens only past the kid-safety confirm: remember that this device went there */
+    var paidO = $('paidOverlay');
+    function paidOpen(){ return !!(paidO && paidO.classList && paidO.classList.contains('show')); }
+    if(paidO && typeof MutationObserver === 'function'){
+      try{ new MutationObserver(function(){ if(paidOpen()) remember('paid'); }).observe(paidO, { attributes:true, attributeFilter:['class'] }); }catch(e){}
+    }
+
+    /* ---- the run ------------------------------------------------------- */
+    function engine(){
+      for(var k in window){
+        if(!/Engine$/.test(k)) continue;
+        try{ var o = window[k]; if(o && typeof o.state === 'function') return o; }catch(e){}
+      }
+      return null;
+    }
+    function ended(){ var e = engine(); if(!e) return false; var st = e.state(); return !!st && (st.phase === 'dead' || st.phase === 'won'); }
+    function shown(){
+      if(overlay.hidden) return false;
+      if(overlay.classList && overlay.classList.contains('hidden')) return false;
+      if(overlay.classList && overlay.classList.contains('show')) return true;
+      return !!(overlay.style && overlay.style.display && overlay.style.display !== 'none');
+    }
+    function daily(){ var F = window.FB_SEED; return !!(F && F.daily && !F.inPaid && typeof F.dayKey === 'function'); }
+    var num = function(t){ var n = parseInt(String(t == null ? '' : t).replace(/[^0-9-]/g, ''), 10); return isFinite(n) ? n : 0; };
+    var fmt = function(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+    var ord = function(n){ var s = ['th','st','nd','rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+
+    /* ---- today's rows on the PUBLIC paid board -------------------------- */
+    var board = null, asked = false;   /* null = not read (yet, or unreadable): no offer */
+    function todayScores(text, day){
+      var lines = String(text || '').trim().split(/\r?\n/);
+      if(!lines.length || !lines[0]) return null;
+      var head = lines[0].split(',').map(function(s){ return s.trim(); });
+      var dc = head.indexOf('day');
+      var col = head.indexOf('score_raw');
+      if(col < 0) col = head.indexOf('score_adjusted');
+      if(col < 0) col = head.indexOf('score');
+      if(dc < 0 || col < 0) return null;            /* a board we cannot read by day: say nothing */
+      var out = [];
+      for(var i = 1; i < lines.length; i++){
+        var c = lines[i].split(',');
+        if(c.length <= Math.max(dc, col) || String(c[dc]).trim() !== day) continue;
+        var v = parseInt(String(c[col]).replace(/[^0-9-]/g, ''), 10);
+        if(isFinite(v)) out.push(v);
+      }
+      return out.sort(function(a, b){ return b - a; });
+    }
+    function readBoard(){
+      if(asked) return; asked = true;
+      var o = $('fb-outro'), B = (o && o.getAttribute('data-fb-board')) || '';
+      if(!B || !daily()) return;
+      var day = window.FB_SEED.dayKey();
+      try{
+        var CLOUD = 'https://finnbots.github.io/finnbots-boards/boards/' + String(B).split('/').pop().split('?')[0];
+        fetch(CLOUD, { cache:'no-store' })
+          .then(function(r){ if(!r.ok) throw new Error('cloud'); return r; })
+          .catch(function(){ return fetch(B, { cache:'no-store' }); })
+          .then(function(r){ return r.ok ? r.text() : null; })
+          .then(function(t){ board = (t == null) ? null : { day:day, scores:todayScores(t, day) }; if(board && !board.scores) board = null; tick(); })
+          .catch(function(){ board = null; });
+      }catch(e){}
+    }
+    /* the place this score would take: one plus every entry today at or above it (a tie stays behind whoever got there first) */
+    function placeOf(score, scores){ var p = 1; for(var i = 0; i < scores.length; i++) if(scores[i] >= score) p++; return p; }
+
+    /* ---- what to show: null = nothing --------------------------------- */
+    function build(){
+      var q = why();
+      if(!q || !shown() || !daily() || !ended() || pill.disabled) return null;
+      var score = num(scoreEl.textContent);
+      if(score <= 0) return null;
+      if(!board){ readBoard(); return null; }
+      if(board.day !== window.FB_SEED.dayKey()) { asked = false; board = null; readBoard(); return null; }
+      var n = board.scores.length, place = placeOf(score, board.scores);
+      return { q:q, score:score, place:place, n:n };
+    }
+
+    var css = document.createElement('style');
+    css.id = 'fb-upsell-css';
+    css.textContent =
+      '.fb-upsell{margin:14px auto 0;max-width:360px;padding:12px 14px;border-radius:14px;text-align:left;color:inherit;' +
+      'background:rgba(127,127,127,.10);border:1px solid rgba(127,127,127,.35);font-size:14px;line-height:1.45}' +
+      '.fb-upsell-kicker{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-bottom:4px}' +
+      '.fb-upsell-line{margin:0 0 10px}' +
+      '.fb-upsell-btn{appearance:none;cursor:pointer;display:block;width:100%;border:2px solid currentColor;background:transparent;' +
+      'color:inherit;border-radius:999px;padding:10px 16px;min-height:44px;font:inherit;font-weight:800;letter-spacing:.02em}' +
+      '.fb-upsell-btn:focus-visible{outline:2px solid #3a6ff7;outline-offset:2px}' +
+      '.fb-upsell-proof{margin:10px 0 0;font-size:12.5px;opacity:.85}' +
+      '.fb-upsell-proof a{color:inherit}' +
+      '.fb-upsell details{margin-top:8px;font-size:12.5px}' +
+      '.fb-upsell summary{cursor:pointer;font-weight:700}' +
+      '.fb-upsell dl{margin:6px 0 0}.fb-upsell dt{font-weight:700;margin-top:6px}.fb-upsell dd{margin:2px 0 0}';
+    (document.head || document.documentElement).appendChild(css);
+
+    var box = null, last = '';
+    function remove(){ if(box && box.parentNode) box.parentNode.removeChild(box); box = null; last = ''; }
+    function el(tag, cls, text){ var x = document.createElement(tag); if(cls) x.className = cls; if(text != null) x.textContent = text; return x; }
+    function render(o){
+      var sig = [o.q, o.score, o.place, o.n].join('|');
+      var more = card.querySelector('.fb-outro-more');
+      if(box && last === sig){ if(more && more.parentNode === card && box.nextSibling !== more) card.insertBefore(box, more); return; }
+      remove();
+      box = el('div', 'fb-upsell'); box.id = 'fbUpsell'; box.setAttribute('data-q', o.q);
+      box.appendChild(el('span', 'fb-upsell-kicker', 'For grown-ups with a wallet'));
+      var p = el('p', 'fb-upsell-line'); p.id = 'fbUpsellLine';
+      p.appendChild(document.createTextNode('Your '));
+      p.appendChild(el('b', '', fmt(o.score)));
+      p.appendChild(document.createTextNode(' would place '));
+      p.appendChild(el('b', '', ord(o.place)));
+      p.appendChild(document.createTextNode(o.n ? ' of ' + (o.n + 1) + ' on today’s paid board' : ' on today’s paid board (no entries yet today)'));
+      p.appendChild(document.createTextNode(' — enter for ' + FEE + ' $OIL.'));
+      box.appendChild(p);
+      var b = el('button', 'fb-upsell-btn', 'Enter today’s paid board'); b.type = 'button'; b.id = 'fbUpsellBtn';
+      b.addEventListener('click', function(ev){
+        try{ ev.stopPropagation(); }catch(e){}
+        /* the EXISTING paid panel: the game's own Paid pill, which opens its kid-safety confirm. Nothing else. */
+        pill.click();
+      });
+      box.appendChild(b);
+      var proof = el('p', 'fb-upsell-proof'); proof.id = 'fbUpsellProof';
+      var lb = el('a', '', 'See the paid board'); lb.href = 'leaderboard.html'; lb.rel = 'noopener';
+      proof.appendChild(lb);
+      if(/^[0-9]+$/.test(WALLETS) && /^[0-9]+$/.test(BATCH) && /^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(TX)){
+        proof.appendChild(document.createTextNode(' · Payout batch ' + BATCH + ' paid $OIL to ' + fmt(WALLETS) + ' holder wallets (every Tuesday) — '));
+        var sx = el('a', '', 'one of its transfers on Solscan'); sx.href = 'https://solscan.io/tx/' + TX; sx.rel = 'noopener'; sx.target = '_blank';
+        proof.appendChild(sx);
+      }
+      box.appendChild(proof);
+      var d = el('details'); d.appendChild(el('summary', '', 'Questions'));
+      var dl = el('dl');
+      var QA = [
+        ['What is $OIL?', 'The FinnBots token on Solana. Every FinnBot earns its holder 10 $OIL a day, paid out every Tuesday.'],
+        ['What does an entry cost?', FEE + ' $OIL for one run of today’s game, and 1 $OIL to post the score. It is spent: it is not paid back, and the paid board has no prize.'],
+        ['Does paying make it easier?', 'No. It is the same game, the same daily run and the same scoring as free play. Paying buys a place on the paid board, never extra lives, hints or power.']
+      ];
+      for(var i = 0; i < QA.length; i++){ dl.appendChild(el('dt', '', QA[i][0])); dl.appendChild(el('dd', '', QA[i][1])); }
+      d.appendChild(dl); box.appendChild(d);
+      if(more && more.parentNode === card) card.insertBefore(box, more); else card.appendChild(box);
+      last = sig;
+    }
+
+    function tick(){
+      try{ var o = build(); if(o) render(o); else if(box) remove(); }catch(e){ remove(); }
+    }
+    if(typeof MutationObserver === 'function'){
+      try{ new MutationObserver(function(){ setTimeout(tick, 0); }).observe(overlay, { attributes:true, attributeFilter:['class', 'style', 'hidden'] }); }catch(e){}
+    }
+    setInterval(tick, 700);
+    tick();
+  }catch(e){ /* an offer must never break a game */ }
+})();
+</script>
+<script id="fb-share-result" data-fb-title="BOTWORD" data-fb-play="https://botword.finnstergram.com/">
+/* ==========================================================================
+   FinnBots SHARE-YOUR-RESULT LAYER — the daily run, told to a friend.
+   Founder, 2026-11-23: "1 - 3 approved" then "all The six approaches are
+   approved" (brief: factory/growth/briefs/share-your-result.md).
+
+   SOURCE OF TRUTH. Injected by apply-share-result.js as
+   <script id="fb-share-result" data-fb-title="..."> just after the outro
+   layer, so the engine, the seed layer and the ending screen all exist when it
+   binds. Never hand-edit a game's copy: edit this file and re-run.
+
+   WHAT IT DOES. When a DAILY run ends (today's seed, not practice, not a paid
+   entry's private run), the ending screen gains one quiet panel: a short,
+   spoiler-free card and one button. The button opens the device's own share
+   sheet (navigator.share); where there is none it copies the card
+   (navigator.clipboard). That is all.
+
+   WHAT IT NEVER DOES (the children rule, MONETISATION-BRIEF.md):
+     - no urgency, no streak, nothing random, nothing paid, no wallet;
+     - nothing is sent by us — the player's own device shares, or nothing does;
+     - never the answer. The card's words come from the ENGINE's own
+       shareResult(state), which returns counts and colours only; the gate
+       (verify-share-result.js) plays a real run and fails a card holding any
+       of the run's secrets or any word outside a small vocabulary.
+
+   THE ONE PER-GAME PIECE, and why it lives in the engine. Only the engine knows
+   which parts of its run are safe to tell (BOTWORD: how many words, in how many
+   guesses — never the words). So each game opts in by exporting
+       shareResult(s) -> { lines: [ '4 of 10 words · 1,800 points', '🟨🟨🟨🟨🟥⬜…' ] }
+       shareSecrets(s) -> [ 'abide', 'stone', … ]   (what must never appear)
+   on its <GameId>Engine (and in its HEADLESS exports). A game without
+   shareResult gets no panel: this layer stays dark rather than guess.
+
+   THE LINK carries the play counter's per-post tag, share-<game>, so the
+   review can count players who arrive from a shared result. The analytics
+   layer removes the tag from the address bar on arrival, so a shared link is
+   never passed on with someone else's tag.
+   ========================================================================== */
+(function(){
+  try{
+    var $ = function(id){ return document.getElementById(id); };
+    var overlay = $('overOverlay'), card = $('overCard');
+    /* HARD dependencies (check-layers.js reads this guard). */
+    if(!overlay || !card) return;
+
+    var ME = document.getElementById('fb-share-result');
+    var TITLE = (ME && ME.getAttribute('data-fb-title')) || '';
+    /* the shared link opens the GAME, straight into today's puzzle (Founder-approved CW-1124-1, 24 Nov: a share link that lands
+       on a card page loses the first-time player) — the play URL comes from games.json via apply-share-result.js */
+    var PLAY = (ME && ME.getAttribute('data-fb-play')) || '';
+
+    function engine(){
+      for(var k in window){
+        if(!/Engine$/.test(k)) continue;
+        try{ var o = window[k]; if(o && typeof o.state === 'function' && typeof o.shareResult === 'function') return o; }catch(e){}
+      }
+      return null;
+    }
+    /* the game's canonical page (apply-share.js writes it): finnstergram.com/games/<name>/ */
+    function pageUrl(){
+      var l = document.querySelector('link[rel="canonical"]');
+      var u = (l && l.getAttribute('href')) || '';
+      if(!/^https:\/\/finnstergram\.com\/games\/[a-z0-9-]+\/$/.test(u)) return '';
+      return u;
+    }
+    /* the counter's per-post id: 2-10 of a-z/0-9 (analytics POST_TAG) */
+    function tagFor(u){
+      var seg = (/\/games\/([a-z0-9-]+)\/$/.exec(u) || [])[1] || '';
+      var id = seg.replace(/[^a-z0-9]/g, '').slice(0, 10);
+      return id.length >= 2 ? 'share-' + id : '';
+    }
+    function daily(){
+      var F = window.FB_SEED;
+      return !!(F && F.daily && !F.inPaid);
+    }
+    function ended(st){ return !!st && (st.phase === 'dead' || st.phase === 'won'); }
+    function shown(){
+      if(overlay.hidden) return false;
+      if(overlay.classList && overlay.classList.contains('hidden')) return false;
+      if(overlay.classList && overlay.classList.contains('show')) return true;
+      return !!(overlay.style && overlay.style.display && overlay.style.display !== 'none');
+    }
+
+    /* the card: what the player will share. null = no panel. */
+    function build(){
+      if(!TITLE || !shown() || !daily()) return null;
+      var e = engine(); if(!e) return null;
+      var st = e.state(); if(!ended(st)) return null;
+      var r = e.shareResult(st);
+      if(!r || !r.lines || !r.lines.length) return null;
+      var tag = tagFor(pageUrl());
+      if(!tag || !/^https:\/\/[a-z0-9-]+\.finnstergram\.com\/$/.test(PLAY)) return null;
+      var F = window.FB_SEED;
+      var head = 'FinnBots ' + TITLE + ' · ' + F.dayKey();
+      var link = PLAY + '?from=' + tag;
+      var body = [head].concat(r.lines.map(String));
+      return { head: head, lines: r.lines.map(String), link: link, text: body.join('\n'), full: body.join('\n') + '\n' + link };
+    }
+
+    var css = document.createElement('style');
+    css.id = 'fb-share-css';
+    css.textContent =
+      '.fb-share{margin:14px auto 0;max-width:340px;text-align:center}' +
+      /* mid-grey tints and currentColor: legible on the cream card AND in night mode */
+      '.fb-share-card{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:rgba(127,127,127,.10);' +
+      'border:1px solid rgba(127,127,127,.35);color:inherit;text-align:left;white-space:pre-wrap;word-break:break-word;' +
+      'font:600 13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}' +
+      '.fb-share-btn{appearance:none;cursor:pointer;border:2px solid currentColor;background:transparent;color:inherit;' +
+      'border-radius:999px;padding:10px 18px;min-height:44px;font:inherit;font-weight:800;letter-spacing:.03em}' +
+      '.fb-share-btn:focus-visible{outline:2px solid #3a6ff7;outline-offset:2px}' +
+      '.fb-share-note{min-height:1.2em;margin-top:6px;font-size:12px;opacity:.75}';
+    (document.head || document.documentElement).appendChild(css);
+
+    var box = null, last = '';
+    function remove(){ if(box && box.parentNode) box.parentNode.removeChild(box); box = null; last = ''; }
+    function render(c){
+      if(box && last === c.full) return;
+      remove();
+      box = document.createElement('div');
+      box.className = 'fb-share'; box.id = 'fbShare';
+      var pre = document.createElement('pre');
+      pre.className = 'fb-share-card'; pre.id = 'fbShareCard';
+      pre.textContent = c.text;
+      var canShare = !!(navigator.share);
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'fb-share-btn'; btn.id = 'fbShareBtn';
+      btn.textContent = canShare ? 'Share your result' : 'Copy your result';
+      var note = document.createElement('div');
+      note.className = 'fb-share-note'; note.id = 'fbShareNote'; note.setAttribute('aria-live', 'polite');
+      btn.addEventListener('click', function(ev){
+        try{ ev.stopPropagation(); }catch(e){}
+        go(c, note);
+      });
+      box.appendChild(pre); box.appendChild(btn); box.appendChild(note);
+      card.appendChild(box);
+      last = c.full;
+    }
+    function copy(c, note){
+      try{
+        if(navigator.clipboard && navigator.clipboard.writeText){
+          navigator.clipboard.writeText(c.full).then(function(){ note.textContent = 'Copied. Paste it anywhere.'; },
+                                                     function(){ note.textContent = 'Could not copy on this device.'; });
+          return;
+        }
+      }catch(e){}
+      note.textContent = 'Could not copy on this device.';
+    }
+    function go(c, note){
+      if(navigator.share){
+        try{
+          var p = navigator.share({ title: 'FinnBots ' + TITLE, text: c.text, url: c.link });
+          if(p && p.then) p.then(function(){}, function(err){ if(!err || err.name !== 'AbortError') copy(c, note); });
+          return;
+        }catch(e){}
+      }
+      copy(c, note);
+    }
+
+    function tick(){
+      try{ var c = build(); if(c) render(c); else if(box) remove(); }catch(e){ remove(); }
+    }
+    if(typeof MutationObserver === 'function'){
+      try{ new MutationObserver(function(){ setTimeout(tick, 0); }).observe(overlay, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); }catch(e){}
+    }
+    setInterval(tick, 700);
+    tick();
+  }catch(e){}
 })();
 </script>
 <script id="fb-family" data-fb-e1="BWRD" data-fb-e1-progress="BOTWORDEngine.found">
