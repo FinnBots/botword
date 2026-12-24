@@ -137,6 +137,7 @@
   .btn:disabled{opacity:.5;cursor:default}
   .btn:focus-visible{outline:3px solid var(--electric);outline-offset:2px}
   .rules{text-align:left}
+  .rules .tkr{display:flex;align-items:center;gap:9px;margin:5px 0} .rules .tk{flex:none;min-width:66px;padding:4px 8px;border-radius:6px;text-align:center;font-size:.86em;letter-spacing:.04em}
   .rules li{font-size:13px;line-height:1.55;margin:5px 0}
   .safe{font-size:11.5px;color:var(--muted);margin-top:var(--s3)}
   .lnks{font-size:12.5px;margin-top:var(--s3)}
@@ -1259,7 +1260,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
       <ul class="rules">
         <li>You are <b>Bot 2969</b>. <b>BOTWORD</b> hides a five-letter word — you have <b>six guesses</b> to find it.</li>
         <li><b>Type</b> (or tap the keys) and press <b>ENTER</b>. Every guess must be a real word.</li>
-        <li>Each tile then shows: <b style="color:#f2a03d">AMBER</b> — right letter, right place · <b style="color:#3d8fe0">BLUE</b> — in the word, somewhere else · <b>DARK</b> — not in the word. The keys remember what you have learnt.</li>
+        <li>Each tile then turns a colour:<span class="tkr"><b class="tk" style="background:#f2a03d;color:#1b1530">AMBER</b> right letter, right place</span><span class="tkr"><b class="tk" style="background:#3d8fe0;color:#120f22">BLUE</b> in the word, somewhere else</span><span class="tkr"><b class="tk" style="background:#3b3654;color:#ffffff">DARK</b> not in the word</span>The keys remember what you have learnt.</li>
         <li>Find it in 1 guess for <b>600</b>, 2 for <b>500</b> … 6 for <b>100</b>. Then BOTWORD hides the next word.</li>
         <li>Ten words, each a little less familiar. <b>3:00</b> a word. Miss one and the run is over.</li>
         <li>Your points rank on the leaderboard. Can you beat a friend on today's ten words?</li>
